@@ -93,7 +93,7 @@ describe("rate limiting", () => {
 
   it("register: blocks the 6th attempt in the window", async () => {
     const { blocked } = await exhaust(
-      (ip) => register(req("/api/auth/register", { name: "N", email: "a@b.co", password: "password123" }, ip)),
+      (ip) => register(req("/api/auth/register", { name: "Nour", email: "a@b.co", password: "password123" }, ip)),
       5,
     )
 
@@ -139,7 +139,7 @@ describe("account enumeration", () => {
   it("register does not say that the email is already registered", async () => {
     ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ id: "u", email: "a@b.co" })
 
-    const response = await register(req("/api/auth/register", { name: "N", email: "a@b.co", password: "password123" }, freshIp()))
+    const response = await register(req("/api/auth/register", { name: "Nour", email: "a@b.co", password: "password123" }, freshIp()))
     const body = await response.json()
 
     expect(response.status).toBe(409)

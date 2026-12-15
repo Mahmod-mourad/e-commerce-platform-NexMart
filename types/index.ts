@@ -9,7 +9,12 @@ import type { Order as PrismaOrder, OrderItem, Product as PrismaProduct, User as
  * `brand?: string`, so any row with a null brand failed to type-check.
  */
 
-export type Product = PrismaProduct
+/**
+ * What the API and server components hand to the browser. Prisma returns money as
+ * Decimal, which cannot cross the server/client boundary and is not a number, so
+ * the client-facing shapes carry plain numbers (see lib/serializers.ts).
+ */
+export type Product = Omit<PrismaProduct, "price"> & { price: number }
 
 export type User = Omit<PrismaUser, "password">
 
@@ -24,9 +29,10 @@ export interface ShippingDetails {
   country: string
 }
 
-export type Order = Omit<PrismaOrder, "shippingDetails"> & {
+export type Order = Omit<PrismaOrder, "shippingDetails" | "total"> & {
+  total: number
   shippingDetails: ShippingDetails
-  items: (OrderItem & { product?: Product })[]
+  items: (Omit<OrderItem, "price"> & { price: number; product?: Product })[]
 }
 
 /** Cart lines live in browser storage, so this one is not a database shape. */

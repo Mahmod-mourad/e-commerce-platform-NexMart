@@ -1,5 +1,7 @@
 import nodemailer from "nodemailer"
 
+import { formatMoney, lineTotal, type MoneyInput } from "@/lib/money"
+
 async function createTransporter() {
   const testAccount = await nodemailer.createTestAccount()
   return nodemailer.createTransport({
@@ -15,10 +17,10 @@ async function createTransporter() {
 
 export async function sendOrderConfirmation(order: {
   id: string
-  total: number
+  total: MoneyInput
   createdAt: Date
   user: { name: string; email: string }
-  items: { product: { name: string }; quantity: number; price: number }[]
+  items: { product: { name: string }; quantity: number; price: MoneyInput }[]
   shippingDetails: {
     fullName: string
     address: string
@@ -32,7 +34,7 @@ export async function sendOrderConfirmation(order: {
   const transporter = await createTransporter()
 
   const itemsList = order.items
-    .map((item) => `${item.product.name} x ${item.quantity} - $${(item.price * item.quantity).toFixed(2)}`)
+    .map((item) => `${item.product.name} x ${item.quantity} - $${formatMoney(lineTotal(item.price, item.quantity))}`)
     .join("<br>")
 
   const info = await transporter.sendMail({
@@ -48,7 +50,7 @@ export async function sendOrderConfirmation(order: {
       <p><strong>Order ID:</strong> ${order.id}</p>
       <p><strong>Date:</strong> ${new Date(order.createdAt).toLocaleString()}</p>
       <p><strong>Payment Method:</strong> ${order.id}</p>
-      <p><strong>Total:</strong> $${order.total.toFixed(2)}</p>
+      <p><strong>Total:</strong> $${formatMoney(order.total)}</p>
 
       <h2>Items</h2>
       <p>${itemsList}</p>

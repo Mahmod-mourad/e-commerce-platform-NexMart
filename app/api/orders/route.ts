@@ -4,13 +4,9 @@ import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { sendOrderConfirmation } from "@/lib/email"
 import { getAuthUser } from "@/lib/auth"
-import {
-  ValidationError,
-  parseCartItems,
-  parsePaymentMethod,
-  parseShippingDetails,
-  readJsonBody,
-} from "@/lib/validation"
+import { ValidationError } from "@/lib/validation"
+import { parseJson } from "@/lib/api/parse"
+import { createOrderSchema } from "@/lib/contracts"
 
 export async function GET(request: NextRequest) {
   try {
@@ -47,10 +43,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
-    const body = (await readJsonBody(request)) as Record<string, unknown>
-    const items = parseCartItems(body.items)
-    const shippingDetails = parseShippingDetails(body.shippingDetails)
-    const paymentMethod = parsePaymentMethod(body.paymentMethod)
+    const { items, shippingDetails, paymentMethod } = await parseJson(request, createOrderSchema)
 
     // Everything below is one transaction. Reserving stock and creating the order
     // have to succeed or fail together — otherwise a failure part way through
@@ -107,7 +100,9 @@ export async function POST(request: NextRequest) {
         },
         include: {
           items: { include: { product: true } },
-          user: true,
+          // Only what the confirmation email needs. `user: true` used to put the
+          // bcrypt hash in the response body.
+          user: { select: { name: true, email: true } },
         },
       })
     })

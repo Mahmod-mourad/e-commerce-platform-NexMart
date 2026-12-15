@@ -1,9 +1,10 @@
 "use client"
 
 import type React from "react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useTranslations } from "@/hooks/use-translations"
 import { useAuth } from "@/hooks/use-auth"
+import { requestPaymentIntent, type CheckoutFormValues } from "@/lib/checkout-client"
 import { useStripe, useElements, CardElement } from "@stripe/react-stripe-js"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -12,26 +13,17 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Textarea } from "@/components/ui/textarea"
 
-interface FormData {
-  fullName: string
-  email: string
-  phone: string
-  address: string
-  city: string
-  state: string
-  zipCode: string
-  country: string
-  paymentMethod: string
-  notes: string
-}
+type FormData = CheckoutFormValues
 
 interface CheckoutFormProps {
-  onSubmit: (data: FormData, stripePaymentIntentId?: string) => void
+  /** Creates the order (reserving stock) and resolves with its id. */
+  onPlaceOrder: (data: FormData) => Promise<{ id: string }>
+  /** Called once the order exists and, for cards, the payment has been confirmed. */
+  onComplete: (orderId: string) => void
   isSubmitting: boolean
-  total: number
 }
 
-export function CheckoutForm({ onSubmit, isSubmitting, total }: CheckoutFormProps) {
+export function CheckoutForm({ onPlaceOrder, onComplete, isSubmitting }: CheckoutFormProps) {
   const { t } = useTranslations()
   const { user } = useAuth()
   const stripe = useStripe()
@@ -62,53 +54,71 @@ export function CheckoutForm({ onSubmit, isSubmitting, total }: CheckoutFormProp
     setCardError(null)
   }
 
+  // An order that was created but not yet paid. Kept so a declined card can be
+  // retried against the same order instead of reserving the stock a second time.
+  const unpaidOrderId = useRef<string | null>(null)
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (formData.paymentMethod === "credit_card") {
-      if (!stripe || !elements) return
-
-      setCardError(null)
-      setProcessingPayment(true)
-
+    if (formData.paymentMethod !== "credit_card") {
       try {
-        // Create payment intent on server
-        const intentRes = await fetch("/api/payment/create-intent", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ amount: total }),
-        })
-
-        if (!intentRes.ok) {
-          setCardError("Failed to initialize payment. Please try again.")
-          return
-        }
-
-        const { client_secret } = await intentRes.json()
-
-        const cardElement = elements.getElement(CardElement)
-        if (!cardElement) {
-          setCardError("Card element not found.")
-          return
-        }
-
-        const { error, paymentIntent } = await stripe.confirmCardPayment(client_secret, {
-          payment_method: { card: cardElement },
-        })
-
-        if (error) {
-          setCardError(error.message || "Payment failed. Please check your card details.")
-          return
-        }
-
-        if (paymentIntent?.status === "succeeded") {
-          onSubmit(formData, paymentIntent.id)
-        }
-      } finally {
-        setProcessingPayment(false)
+        const order = await onPlaceOrder(formData)
+        onComplete(order.id)
+      } catch {
+        // The page has already shown the reason in a toast.
       }
-    } else {
-      onSubmit(formData)
+      return
+    }
+
+    if (!stripe || !elements) return
+
+    setCardError(null)
+    setProcessingPayment(true)
+
+    try {
+      // 1. The order must exist first: the intent is created for its id and total.
+      if (!unpaidOrderId.current) {
+        unpaidOrderId.current = (await onPlaceOrder(formData)).id
+      }
+      const orderId = unpaidOrderId.current
+
+      // 2. Ask the server for an intent for that order.
+      let clientSecret: string
+      try {
+        clientSecret = await requestPaymentIntent(orderId)
+      } catch (error) {
+        // The order can no longer be paid (for example it was already failed), so
+        // the next attempt has to start from a fresh order.
+        unpaidOrderId.current = null
+        setCardError(error instanceof Error ? error.message : "Failed to initialize payment. Please try again.")
+        return
+      }
+
+      const cardElement = elements.getElement(CardElement)
+      if (!cardElement) {
+        setCardError("Card element not found.")
+        return
+      }
+
+      // 3. Confirm with Stripe, then 4. hand over to the page to redirect.
+      const { error, paymentIntent } = await stripe.confirmCardPayment(clientSecret, {
+        payment_method: { card: cardElement },
+      })
+
+      if (error) {
+        setCardError(error.message || "Payment failed. Please check your card details.")
+        return
+      }
+
+      if (paymentIntent?.status === "succeeded") {
+        unpaidOrderId.current = null
+        onComplete(orderId)
+      }
+    } catch (error) {
+      setCardError(error instanceof Error ? error.message : "Something went wrong. Please try again.")
+    } finally {
+      setProcessingPayment(false)
     }
   }
 

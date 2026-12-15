@@ -10,21 +10,9 @@ import { useTranslations } from "@/hooks/use-translations"
 import { useAuth } from "@/hooks/use-auth"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/components/ui/use-toast"
+import { submitOrder, type CheckoutFormValues } from "@/lib/checkout-client"
 
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)
-
-interface CheckoutData {
-  fullName: string
-  email: string
-  phone: string
-  address: string
-  city: string
-  state: string
-  zipCode: string
-  country: string
-  paymentMethod: string
-  notes: string
-}
 
 export default function CheckoutPage() {
   const { t } = useTranslations()
@@ -34,37 +22,15 @@ export default function CheckoutPage() {
   const { toast } = useToast()
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  const handleCheckout = async (formData: CheckoutData, stripePaymentIntentId?: string) => {
+  const placeOrder = async (formData: CheckoutFormValues): Promise<{ id: string }> => {
     if (!user) {
       router.push("/login?redirect=/checkout")
-      return
+      throw new Error(t("checkout.error"))
     }
 
     setIsSubmitting(true)
-
     try {
-      const response = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items,
-          total,
-          shippingDetails: formData,
-          paymentMethod: formData.paymentMethod,
-          stripePaymentIntentId,
-        }),
-      })
-
-      if (!response.ok) throw new Error("Failed to create order")
-
-      const order = await response.json()
-      clearCart()
-      router.push(`/orders/${order.id}`)
-
-      toast({
-        title: t("checkout.success"),
-        description: t("checkout.successMessage"),
-      })
+      return await submitOrder(items, formData)
     } catch (error) {
       console.error("checkout failed:", error)
       toast({
@@ -72,9 +38,19 @@ export default function CheckoutPage() {
         description: error instanceof Error ? error.message : t("checkout.errorMessage"),
         variant: "destructive",
       })
+      throw error
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  const completeCheckout = (orderId: string) => {
+    clearCart()
+    router.push(`/orders/${orderId}`)
+    toast({
+      title: t("checkout.success"),
+      description: t("checkout.successMessage"),
+    })
   }
 
   return (
@@ -82,7 +58,7 @@ export default function CheckoutPage() {
       <h1 className="text-2xl font-bold mb-6">{t("checkout.title")}</h1>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <Elements stripe={stripePromise}>
-          <CheckoutForm onSubmit={handleCheckout} isSubmitting={isSubmitting} total={total} />
+          <CheckoutForm onPlaceOrder={placeOrder} onComplete={completeCheckout} isSubmitting={isSubmitting} />
         </Elements>
         <OrderSummary items={items} total={total} />
       </div>

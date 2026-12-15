@@ -42,6 +42,14 @@ jobs:
 
       - run: npm ci
 
+      # Fails the build on critical advisories. High/moderate ones that need a
+      # breaking upgrade are reported below without blocking, and tracked in the PR.
+      - name: Dependency audit (critical blocks)
+        run: npm audit --audit-level=critical
+
+      - name: Dependency audit (full report)
+        run: npm audit || true
+
       - name: Generate Prisma client
         run: npx prisma generate
 

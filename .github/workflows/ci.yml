@@ -65,7 +65,7 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Unit tests
+      - name: Tests (unit and real-database integration)
         run: npm test
 
       - name: Build

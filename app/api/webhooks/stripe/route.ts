@@ -82,14 +82,12 @@ async function markOrderPaid(intent: Stripe.PaymentIntent): Promise<void> {
   // Stripe delivers at least once, and will redeliver on any non-2xx, so the same
   // event can arrive several times. Scoping the update to orders that are still
   // pending makes a repeat delivery a no-op instead of a second state change.
-  const updated = await prisma.order.updateMany({
+  // A count of 0 is a duplicate delivery for an order already settled: normal, and
+  // deliberately not logged.
+  await prisma.order.updateMany({
     where: { id: orderId, status: "pending" },
     data: { status: "paid" },
   })
-
-  if (updated.count === 0) {
-    console.log(`Order ${orderId} was already settled; ignoring duplicate ${intent.id}`)
-  }
 }
 
 async function markOrderFailed(intent: Stripe.PaymentIntent): Promise<void> {

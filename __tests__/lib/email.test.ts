@@ -33,6 +33,7 @@ import { sendOrderConfirmation } from "@/lib/email"
 
 const mockOrder = {
   id: "order-1",
+  paymentMethod: "credit_card",
   total: 99.99,
   createdAt: new Date("2024-01-01"),
   user: {
@@ -69,6 +70,23 @@ describe("sendOrderConfirmation", () => {
     expect(mockSendMail).toHaveBeenCalledTimes(1)
     const callArgs = mockSendMail.mock.calls[0][0]
     expect(callArgs.to).toBe("admin@test.com")
+  })
+
+  it("states the payment method rather than repeating the order id", async () => {
+    await sendOrderConfirmation({ ...mockOrder, paymentMethod: "cash_on_delivery" })
+
+    const html: string = mockSendMail.mock.calls[0][0].html
+    expect(html).toContain("<strong>Payment Method:</strong> Cash on delivery")
+    expect(html).not.toContain("<strong>Payment Method:</strong> order-1")
+  })
+
+  it("does not write to console.log", async () => {
+    const log = jest.spyOn(console, "log").mockImplementation(() => {})
+
+    await sendOrderConfirmation(mockOrder)
+
+    expect(log).not.toHaveBeenCalled()
+    log.mockRestore()
   })
 
   it("sends a copy to the customer email", async () => {

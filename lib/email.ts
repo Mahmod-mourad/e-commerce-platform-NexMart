@@ -13,8 +13,18 @@ async function createTransporter() {
   })
 }
 
+const PAYMENT_LABELS: Record<string, string> = {
+  credit_card: "Credit card",
+  cash_on_delivery: "Cash on delivery",
+}
+
+function paymentMethodLabel(method: string): string {
+  return PAYMENT_LABELS[method] ?? method
+}
+
 export async function sendOrderConfirmation(order: {
   id: string
+  paymentMethod: string
   total: number
   createdAt: Date
   user: { name: string; email: string }
@@ -47,7 +57,7 @@ export async function sendOrderConfirmation(order: {
       <h2>Order Details</h2>
       <p><strong>Order ID:</strong> ${order.id}</p>
       <p><strong>Date:</strong> ${new Date(order.createdAt).toLocaleString()}</p>
-      <p><strong>Payment Method:</strong> ${order.id}</p>
+      <p><strong>Payment Method:</strong> ${paymentMethodLabel(order.paymentMethod)}</p>
       <p><strong>Total:</strong> $${order.total.toFixed(2)}</p>
 
       <h2>Items</h2>
@@ -66,10 +76,8 @@ export async function sendOrderConfirmation(order: {
     `,
   })
 
-  console.log("Message sent: %s", info.messageId)
-
   if (process.env.NODE_ENV !== "production") {
-    console.log("Preview URL: %s", nodemailer.getTestMessageUrl(info))
+    console.info("Order email preview:", nodemailer.getTestMessageUrl(info))
   }
 
   return info
@@ -97,6 +105,6 @@ export async function sendPasswordResetEmail(
   })
 
   if (process.env.NODE_ENV !== "production") {
-    console.log("Password reset email preview: %s", nodemailer.getTestMessageUrl(info))
+    console.info("Password reset email preview:", nodemailer.getTestMessageUrl(info))
   }
 }

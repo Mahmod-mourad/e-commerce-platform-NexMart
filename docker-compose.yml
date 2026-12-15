@@ -15,8 +15,24 @@ services:
       timeout: 5s
       retries: 10
 
+  # One-off: applies migrations and seeds the demo catalogue, then exits. The web
+  # image is a slim standalone server with no Prisma CLI, so this runs from the
+  # build stage instead.
+  migrate:
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/nexmart
+    command: sh -c "npx prisma migrate deploy && npm run seed"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   web:
-    build: .
+    build:
+      context: .
+      target: runtime
     environment:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/nexmart
       JWT_SECRET: local-development-only-change-for-anything-real
@@ -25,11 +41,8 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      postgres:
-        condition: service_healthy
-    # Migrations and seed run before the server, so a fresh volume comes up with a
-    # working catalogue and no manual steps.
-    command: sh -c "npx prisma migrate deploy && npm run seed && npm start"
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   postgres-data:

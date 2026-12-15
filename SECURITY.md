@@ -72,7 +72,7 @@ checked:
 - Reviews and profile updates are scoped the same way.
 
 Admin-only writes on `/api/products` are enforced in `middleware.ts` before the
-handler runs.
+handler runs, and again in each handler.
 
 ## Reviews require a purchase
 
@@ -88,24 +88,36 @@ the current password, so a stolen session cookie alone cannot lock the real
 owner out.
 
 Tokens are JWTs in `HttpOnly` cookies, which keeps them out of reach of
-JavaScript and therefore out of reach of XSS.
+JavaScript, so a script injected into a page cannot read the token (it can still
+make requests as the user). The signing secret comes from `JWT_SECRET`; if that is
+unset the code falls back to a hardcoded default, so always set it.
 
 ## What is deliberately not editable
 
-`PATCH /api/auth/me` accepts a name and an image. It does not accept `role` —
-accepting it would let anyone make themselves an admin with one request — and it
-does not accept `email`, which is the login identifier and would need a
-verification flow to change safely.
+`PATCH /api/auth/me` accepts a name and an email. It does not accept `role` —
+accepting it would let anyone make themselves an admin with one request. An email
+change requires the current password, because changing the login identifier is the
+first step of taking over an account. There is no email verification step, so the
+new address is trusted as typed.
 
 ## Known gaps
 
 Stated rather than hidden:
 
+- **Webhook amount and replay checks are minimal.** The paid amount is not
+  compared with the order total, Stripe event ids are not recorded, and the
+  `payment_failed` handler can return stock twice if two deliveries race.
+- **Card checkout from the UI is broken** (see `docs/payment-flow.md`).
+- **Money is floating point**, and order totals are rounded to two decimals.
+- **Password reset tokens are stored in plain text.**
+- **Most routes have little input validation** beyond order creation.
 - **No rate limiting.** Login and registration will take as many attempts as you
   care to send. In production this belongs at the edge — a WAF or the hosting
   platform — rather than in application code.
 - **No CSRF tokens.** The auth cookie is `SameSite=Lax`, which stops the common
   cross-site form post, but a dedicated token would be stronger.
+- **Tests mock the database.** The stock-race guard is exercised through a fake
+  transaction, not real concurrent connections.
 - **Email delivery is best-effort.** A failed confirmation email is logged and
   the order still succeeds. There is no retry queue.
 - **Product images are arbitrary URLs.** They are rendered unoptimised and are

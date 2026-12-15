@@ -1,7 +1,8 @@
 # NexMart — Full-Stack E-Commerce Platform
 
-A fully-featured e-commerce web application inspired by Amazon, built with modern technologies and production-grade security practices.
+A fully-featured e-commerce web application inspired by Amazon, built with Next.js, Prisma and Stripe. It prices orders on the server, reserves stock transactionally and confirms payments through signed webhooks; the known gaps are listed under [Known issues](#known-issues) rather than hidden.
 
+[![CI](https://github.com/Mahmod-mourad/e-commerce-platform-NexMart/actions/workflows/ci.yml/badge.svg)](https://github.com/Mahmod-mourad/e-commerce-platform-NexMart/actions/workflows/ci.yml)
 [![Live Demo](https://img.shields.io/badge/live-nexmart--iota.vercel.app-4f8cff?logo=vercel&logoColor=white)](https://nexmart-iota.vercel.app)
 [![Next.js](https://img.shields.io/badge/Next.js-15-black?logo=next.js&logoColor=white)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?logo=typescript&logoColor=white)](https://typescriptlang.org)
@@ -57,9 +58,10 @@ The storefront running against the seeded database — 32 products across 6 cate
 
 ### Auth
 - Register & Login with hashed passwords (bcrypt, 12 rounds)
-- JWT stored in HttpOnly Secure cookie (7-day expiry)
-- Forgot password & reset password via email token
-- Protected routes via Next.js Middleware
+- JWT stored in an HttpOnly, SameSite=Lax cookie (7-day expiry; `Secure` in production)
+- Forgot password & reset password via emailed token
+- Login and registration share one page (`/login`, with a Register tab)
+- Next.js Middleware guards product writes, `/api/orders` and `/api/wishlist`; every handler also checks the session itself
 
 ### Shopping
 - Cart (client-side with persistence)
@@ -67,7 +69,7 @@ The storefront running against the seeded database — 32 products across 6 cate
 - Checkout form with shipping details
 - Product reviews, one per customer per product
 - Newsletter sign-up
-- Order confirmation email after successful purchase
+- Order notification email to `ADMIN_EMAIL` (customer in cc), sent when the order is placed
 
 ### Orders and payment
 - Stock is checked and reserved inside the same transaction that creates the
@@ -79,6 +81,11 @@ The storefront running against the seeded database — 32 products across 6 cate
 - The webhook is idempotent: Stripe delivers at least once, and a repeat
   delivery is a no-op rather than a second state change
 - A failed payment releases the stock the order was holding
+- Cash-on-delivery orders are created `pending` and stay that way (no fulfilment
+  workflow exists)
+
+How these fit together: [order lifecycle](docs/order-lifecycle.md),
+[payment flow](docs/payment-flow.md), [security model](docs/security-model.md).
 
 ### Security
 - Server-side price calculation — client prices are never trusted
@@ -89,9 +96,11 @@ The storefront running against the seeded database — 32 products across 6 cate
   `role` is never read from a request body
 - Changing an email or password requires the current password
 - JWT verified from `lib/auth.ts` (single source of truth, no duplication)
-- Middleware protects all sensitive routes (`/api/orders`, `/api/wishlist`, admin endpoints)
-- Every request body is validated in `lib/validation.ts`; a malformed body
-  answers 400 rather than throwing into a 500
+- Order creation validates the cart, shipping address and payment method in
+  `lib/validation.ts`; a malformed body answers 400. Other routes validate far
+  less (see Known issues)
+- Middleware guards product writes, `/api/orders` and `/api/wishlist`; the other
+  authenticated routes check the session in their handlers
 - Quantities must be whole numbers of at least 1, so a negative quantity cannot
   reduce an order total
 - Pagination capped at 100 per page
@@ -118,7 +127,8 @@ See [SECURITY.md](SECURITY.md) for the reasoning behind each of these.
 │   ├── wishlist/                 # Wishlist
 │   ├── profile/                  # User profile
 │   ├── admin/products/           # Admin product management
-│   ├── login/ | register/ | forgot-password/ | reset-password/
+│   ├── login/                    # Login and register (tabbed)
+│   ├── forgot-password/ | reset-password/
 │   └── api/
 │       ├── auth/                 # login, register, logout, me, forgot/reset-password
 │       ├── products/             # CRUD products
@@ -126,7 +136,7 @@ See [SECURITY.md](SECURITY.md) for the reasoning behind each of these.
 │       ├── wishlist/             # Add, fetch, remove wishlist items
 │       ├── reviews/              # Product reviews
 │       ├── newsletter/           # Newsletter sign-up
-│       ├── payment/              # Stripe payment intent
+│       ├── payment/              # Stripe payment intent (for an existing order)
 │       └── webhooks/stripe/      # Payment confirmation from Stripe
 ├── components/                   # Reusable UI components
 ├── lib/
@@ -138,9 +148,11 @@ See [SECURITY.md](SECURITY.md) for the reasoning behind each of these.
 │   └── prisma.ts                 # Prisma client singleton
 ├── prisma/
 │   ├── schema.prisma             # DB models
+│   ├── migrations/               # SQL migrations
 │   └── seed.ts                   # Sample data seed script
+├── docs/                         # Architecture notes and screenshots
 ├── middleware.ts                 # Route protection
-└── __tests__/                    # Unit & integration tests
+└── __tests__/                    # Tests (Prisma is mocked)
 ```
 
 ---
@@ -155,9 +167,11 @@ cd e-commerce-platform-NexMart
 docker compose up --build
 ```
 
-That brings up PostgreSQL, applies the migrations, seeds a catalogue, and serves
-the app on http://localhost:3000. Nothing else to configure — payments run
-against Stripe test placeholders until you supply real keys.
+`docker-compose.yml` starts PostgreSQL, and the `web` container runs
+`prisma migrate deploy` and the seed before starting the server on
+http://localhost:3000. It passes placeholder Stripe keys, so payments will not
+work until you supply real test keys in the environment. CI builds the Docker
+image but does not run the compose stack.
 
 Seeded accounts:
 
@@ -169,7 +183,8 @@ Seeded accounts:
 ### Running it directly
 
 **Prerequisites:** Node.js 20+, PostgreSQL 14+, and a Stripe account if you want
-real payments.
+real payments. **Set `JWT_SECRET` to a real random value** (`openssl rand -base64 32`);
+if it is missing, the code falls back to a hardcoded default.
 
 ```bash
 npm ci
@@ -218,13 +233,18 @@ npm run db:migrate # Apply migrations
 npm test
 ```
 
-54 tests across `__tests__/api` and `__tests__/lib`, covering order creation and
-the stock race, the Stripe webhook (signature rejection, idempotent replay, stock
-release on failure), auth, products and the validation helpers.
+54 tests in 6 suites across `__tests__/api` and `__tests__/lib`: order creation
+and the stock guard, the Stripe webhook (signature rejection, repeat delivery,
+stock release on failure), auth, products, email and the validation helpers.
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request. It
-starts PostgreSQL, applies migrations, seeds, then runs typecheck, lint and tests.
-A red pipeline blocks the merge.
+All of them mock Prisma. They check the handlers' logic, but nothing runs against
+a real database, so transactions and genuinely concurrent requests are untested.
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request.
+The `Build and test` job starts PostgreSQL, applies migrations, seeds, then runs
+typecheck, lint, tests and the production build; a second job builds the Docker
+image. Whether failing checks block merging depends on the repository's branch
+protection settings, which this repository's code does not control.
 
 ---
 
@@ -237,7 +257,7 @@ Order        — id, userId, total, status, paymentMethod, shippingDetails (JSON
 OrderItem    — id, orderId, productId, quantity, price
 Wishlist     — userId + productId (unique pair)
 Review       — id, rating, comment, userId, productId
-PasswordResetToken   — token, userId, expiresAt
+PasswordResetToken   — token (plain text), userId, expiresAt
 NewsletterSubscriber — email (unique), subscribedAt
 ```
 
@@ -299,7 +319,27 @@ NewsletterSubscriber — email (unique), subscribedAt
 
 ---
 
+## Known issues
 
+These are verified against the code on `main`:
+
+- **Paying by card from the checkout page fails.** The form posts `{ amount }` to
+  `/api/payment/create-intent`, which requires `{ orderId }`. Cash on delivery
+  works. Details in [docs/payment-flow.md](docs/payment-flow.md).
+- **`JWT_SECRET` has a hardcoded fallback** in `lib/auth.ts`.
+- **Input validation is uneven:** only order creation uses `lib/validation.ts`.
+  `zod` is installed but not used.
+- **No rate limiting** and no security headers.
+- **Prices and totals are floats**; the webhook does not check the paid amount
+  against the order total or record Stripe event ids.
+- **Password reset tokens are stored in plain text.**
+- **Credit-card orders that are never paid keep their stock reserved forever.**
+- **`package.json` pins four dependencies to `latest`.**
+- **The live demo at nexmart-iota.vercel.app returned HTTP 500 for `/products`
+  and `/api/products` when this was written** (the home page loaded). The cause
+  is not visible from this repository.
+
+---
 
 ## License
 

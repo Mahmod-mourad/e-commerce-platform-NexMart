@@ -9,6 +9,7 @@ jest.mock("@/lib/prisma", () => ({
 }))
 
 jest.mock("@/lib/auth", () => ({ getAuthUser: jest.fn() }))
+jest.mock("@/lib/order-expiry", () => ({ expireStaleOrdersSafely: jest.fn().mockResolvedValue(0) }))
 jest.mock("@/lib/email", () => ({ sendOrderConfirmation: jest.fn() }))
 
 import { GET, POST } from "@/app/api/orders/route"

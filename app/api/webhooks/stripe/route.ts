@@ -4,6 +4,7 @@ import type Stripe from "stripe"
 import { getStripe } from "@/lib/stripe"
 
 import { prisma } from "@/lib/prisma"
+import { releaseOrder, reviveExpiredOrder } from "@/lib/order-expiry"
 
 /**
  * Stripe webhook.
@@ -53,7 +54,13 @@ export async function POST(request: NextRequest) {
         break
 
       case "payment_intent.payment_failed":
-        await markOrderFailed(event.data.object)
+        await releaseForIntent(event.data.object, "payment_failed")
+        break
+
+      case "payment_intent.canceled":
+        // Cancelled intents (for example by the customer or from the dashboard)
+        // free the reservation the same way a failed payment does.
+        await releaseForIntent(event.data.object, "cancelled")
         break
 
       default:
@@ -88,35 +95,23 @@ async function markOrderPaid(intent: Stripe.PaymentIntent): Promise<void> {
   })
 
   if (updated.count === 0) {
-    console.log(`Order ${orderId} was already settled; ignoring duplicate ${intent.id}`)
+    // Either a duplicate delivery or the order expired before the money arrived.
+    // The second case must not lose the payment.
+    const outcome = await prisma.$transaction((tx) => reviveExpiredOrder(tx, orderId))
+    if (outcome === "refund_required") {
+      console.error(`Order ${orderId} expired and its stock is gone; payment ${intent.id} needs a refund`)
+    }
   }
 }
 
-async function markOrderFailed(intent: Stripe.PaymentIntent): Promise<void> {
+async function releaseForIntent(
+  intent: Stripe.PaymentIntent,
+  finalStatus: "payment_failed" | "cancelled",
+): Promise<void> {
   const orderId = intent.metadata?.orderId
 
   if (!orderId) return
 
-  // Releasing the reserved stock and marking the order failed have to happen
-  // together, or the stock stays held against an order nobody will pay for.
-  await prisma.$transaction(async (tx) => {
-    const order = await tx.order.findFirst({
-      where: { id: orderId, status: "pending" },
-      include: { items: true },
-    })
-
-    if (!order) return
-
-    for (const item of order.items) {
-      await tx.product.update({
-        where: { id: item.productId },
-        data: { stock: { increment: item.quantity } },
-      })
-    }
-
-    await tx.order.update({
-      where: { id: order.id },
-      data: { status: "payment_failed" },
-    })
-  })
+  // Marking the order and returning its stock happen together or not at all.
+  await releaseOrder(prisma, orderId, finalStatus)
 }

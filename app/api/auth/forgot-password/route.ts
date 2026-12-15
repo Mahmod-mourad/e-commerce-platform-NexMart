@@ -1,7 +1,7 @@
 import { clientIp, limiters, rateLimitResponse } from "@/lib/rate-limit"
 import { NextResponse, type NextRequest } from "next/server"
-import crypto from "crypto"
 import { prisma } from "@/lib/prisma"
+import { issueResetToken } from "@/lib/password-reset"
 import { sendPasswordResetEmail } from "@/lib/email"
 import { ValidationError } from "@/lib/validation"
 import { parseJson } from "@/lib/api/parse"
@@ -21,16 +21,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: "If the email exists, a reset link has been sent" })
     }
 
-    // Delete existing tokens for this user
-    await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } })
-
-    // Create new reset token (6 hours expiry)
-    const token = crypto.randomBytes(32).toString("hex")
-    const expiresAt = new Date(Date.now() + 6 * 60 * 60 * 1000)
-
-    await prisma.passwordResetToken.create({
-      data: { token, userId: user.id, expiresAt },
-    })
+    const token = await issueResetToken(user.id)
 
     const resetUrl = `${process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"}/reset-password?token=${token}`
     await sendPasswordResetEmail(user.email, user.name, resetUrl)

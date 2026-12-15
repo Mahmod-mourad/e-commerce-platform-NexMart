@@ -5,6 +5,7 @@ jest.mock("@/lib/prisma", () => ({
     user: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
     passwordResetToken: { deleteMany: jest.fn(), create: jest.fn() },
     newsletterSubscriber: { upsert: jest.fn() },
+    $transaction: jest.fn().mockResolvedValue([]),
   },
 }))
 jest.mock("@/lib/auth", () => ({

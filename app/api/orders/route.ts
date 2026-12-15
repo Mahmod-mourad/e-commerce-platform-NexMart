@@ -107,7 +107,9 @@ export async function POST(request: NextRequest) {
         },
         include: {
           items: { include: { product: true } },
-          user: true,
+          // Only what the confirmation email needs. `user: true` used to put the
+          // bcrypt hash in the response body.
+          user: { select: { name: true, email: true } },
         },
       })
     })

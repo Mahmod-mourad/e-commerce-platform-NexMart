@@ -99,24 +99,26 @@ async function markOrderFailed(intent: Stripe.PaymentIntent): Promise<void> {
 
   // Releasing the reserved stock and marking the order failed have to happen
   // together, or the stock stays held against an order nobody will pay for.
+  //
+  // The order is claimed first with a conditional update. Reading it as "pending"
+  // and updating it afterwards let two concurrent deliveries of the same event
+  // both see it pending and both give the stock back (found by the integration
+  // test: stock inflated to 22 from 10).
   await prisma.$transaction(async (tx) => {
-    const order = await tx.order.findFirst({
+    const claimed = await tx.order.updateMany({
       where: { id: orderId, status: "pending" },
-      include: { items: true },
+      data: { status: "payment_failed" },
     })
 
-    if (!order) return
+    if (claimed.count === 0) return
 
-    for (const item of order.items) {
+    const items = await tx.orderItem.findMany({ where: { orderId }, select: { productId: true, quantity: true } })
+
+    for (const item of items) {
       await tx.product.update({
         where: { id: item.productId },
         data: { stock: { increment: item.quantity } },
       })
     }
-
-    await tx.order.update({
-      where: { id: order.id },
-      data: { status: "payment_failed" },
-    })
   })
 }

@@ -8,7 +8,8 @@ jest.mock("@/lib/stripe", () => ({
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    order: { updateMany: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+    order: { updateMany: jest.fn(), update: jest.fn() },
+    orderItem: { findMany: jest.fn() },
     product: { update: jest.fn() },
     $transaction: jest.fn(),
   },
@@ -42,6 +43,7 @@ describe("POST /api/webhooks/stripe", () => {
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (work) =>
       work({
         order: prisma.order,
+        orderItem: prisma.orderItem,
         product: prisma.product,
       }),
     )
@@ -137,13 +139,10 @@ describe("POST /api/webhooks/stripe", () => {
     })
 
     it("returns the reserved stock and marks the order failed", async () => {
-      ;(prisma.order.findFirst as jest.Mock).mockResolvedValue({
-        id: ORDER_ID,
-        items: [
-          { productId: "p1", quantity: 2 },
-          { productId: "p2", quantity: 1 },
-        ],
-      })
+      ;(prisma.orderItem.findMany as jest.Mock).mockResolvedValue([
+        { productId: "p1", quantity: 2 },
+        { productId: "p2", quantity: 1 },
+      ])
 
       const response = await POST(webhookRequest())
 
@@ -158,20 +157,19 @@ describe("POST /api/webhooks/stripe", () => {
         where: { id: "p2" },
         data: { stock: { increment: 1 } },
       })
-      expect(prisma.order.update).toHaveBeenCalledWith({
-        where: { id: ORDER_ID },
+      expect(prisma.order.updateMany).toHaveBeenCalledWith({
+        where: { id: ORDER_ID, status: "pending" },
         data: { status: "payment_failed" },
       })
     })
 
     it("does nothing for an order that is no longer pending", async () => {
-      ;(prisma.order.findFirst as jest.Mock).mockResolvedValue(null)
+      ;(prisma.order.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
 
       const response = await POST(webhookRequest())
 
       expect(response.status).toBe(200)
       expect(prisma.product.update).not.toHaveBeenCalled()
-      expect(prisma.order.update).not.toHaveBeenCalled()
     })
   })
 

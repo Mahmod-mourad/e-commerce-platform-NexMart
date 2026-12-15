@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { sendOrderConfirmation } from "@/lib/email"
 import { getAuthUser } from "@/lib/auth"
+import { expireStaleOrdersSafely } from "@/lib/order-expiry"
 import {
   ValidationError,
   parseCartItems,
@@ -26,6 +27,10 @@ export async function GET(request: NextRequest) {
     if (userId && userId !== authUser.userId) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
+
+    // Lazy expiry: an abandoned card order the customer is about to look at is
+    // released first, so what they see is current.
+    await expireStaleOrdersSafely({ userId: authUser.userId })
 
     const orders = await prisma.order.findMany({
       where: { userId: authUser.userId },
@@ -51,6 +56,10 @@ export async function POST(request: NextRequest) {
     const items = parseCartItems(body.items)
     const shippingDetails = parseShippingDetails(body.shippingDetails)
     const paymentMethod = parsePaymentMethod(body.paymentMethod)
+
+    // Free stock held by abandoned card orders before checking availability, so a
+    // customer is not told "out of stock" because of someone who never paid.
+    await expireStaleOrdersSafely({ limit: 50 })
 
     // Everything below is one transaction. Reserving stock and creating the order
     // have to succeed or fail together — otherwise a failure part way through

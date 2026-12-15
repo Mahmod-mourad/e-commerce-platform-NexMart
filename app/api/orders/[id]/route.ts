@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server"
 
 import { getAuthUser } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
+import { expireStaleOrdersSafely } from "@/lib/order-expiry"
 
 /**
  * A single order.
@@ -17,6 +18,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     }
 
     const { id } = await context.params
+
+    await expireStaleOrdersSafely({ userId: authUser.role === "admin" ? undefined : authUser.userId, limit: 20 })
 
     // Scoped by userId as well as id. Looking up by id alone would let anyone read
     // any order by guessing its identifier — admins get everything, everyone else

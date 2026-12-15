@@ -4,6 +4,7 @@ import { getStripe } from "@/lib/stripe"
 
 import { getAuthUser } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
+import { expireStaleOrdersSafely } from "@/lib/order-expiry"
 import { ValidationError, readJsonBody } from "@/lib/validation"
 
 
@@ -28,6 +29,10 @@ export async function POST(request: NextRequest) {
     if (typeof orderId !== "string" || orderId.trim() === "") {
       throw new ValidationError("orderId is required")
     }
+
+    // An order past its payment window must not be payable: its stock may already
+    // belong to someone else.
+    await expireStaleOrdersSafely({ userId: authUser.userId })
 
     // Scoped by userId as well as id: you can only pay for your own order.
     const order = await prisma.order.findFirst({

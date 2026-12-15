@@ -8,8 +8,9 @@ jest.mock("@/lib/stripe", () => ({
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    order: { updateMany: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
-    product: { update: jest.fn() },
+    order: { updateMany: jest.fn(), update: jest.fn() },
+    orderItem: { findMany: jest.fn() },
+    product: { update: jest.fn(), updateMany: jest.fn() },
     $transaction: jest.fn(),
   },
 }))
@@ -42,6 +43,7 @@ describe("POST /api/webhooks/stripe", () => {
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (work) =>
       work({
         order: prisma.order,
+        orderItem: prisma.orderItem,
         product: prisma.product,
       }),
     )
@@ -128,50 +130,78 @@ describe("POST /api/webhooks/stripe", () => {
     })
   })
 
-  describe("payment_intent.payment_failed", () => {
+  describe.each([
+    ["payment_intent.payment_failed", "payment_failed"],
+    ["payment_intent.canceled", "cancelled"],
+  ])("%s", (eventType, finalStatus) => {
     beforeEach(() => {
-      constructEvent.mockReturnValue({
-        type: "payment_intent.payment_failed",
-        data: { object: paymentIntent() },
-      })
+      constructEvent.mockReturnValue({ type: eventType, data: { object: paymentIntent() } })
     })
 
-    it("returns the reserved stock and marks the order failed", async () => {
-      ;(prisma.order.findFirst as jest.Mock).mockResolvedValue({
-        id: ORDER_ID,
-        items: [
-          { productId: "p1", quantity: 2 },
-          { productId: "p2", quantity: 1 },
-        ],
-      })
+    it(`returns the reserved stock and marks the order ${finalStatus}`, async () => {
+      ;(prisma.orderItem.findMany as jest.Mock).mockResolvedValue([
+        { productId: "p1", quantity: 2 },
+        { productId: "p2", quantity: 1 },
+      ])
 
       const response = await POST(webhookRequest())
 
       expect(response.status).toBe(200)
-      // Stock was decremented when the order was created; a failed payment has to
-      // give it back or the items stay held against an order nobody will pay for.
-      expect(prisma.product.update).toHaveBeenCalledWith({
-        where: { id: "p1" },
-        data: { stock: { increment: 2 } },
+      // Stock was decremented when the order was created; giving it back is what
+      // keeps abandoned and failed payments from holding inventory forever.
+      expect(prisma.order.updateMany).toHaveBeenCalledWith({
+        where: { id: ORDER_ID, status: "pending" },
+        data: { status: finalStatus },
       })
-      expect(prisma.product.update).toHaveBeenCalledWith({
-        where: { id: "p2" },
-        data: { stock: { increment: 1 } },
-      })
-      expect(prisma.order.update).toHaveBeenCalledWith({
-        where: { id: ORDER_ID },
-        data: { status: "payment_failed" },
-      })
+      expect(prisma.product.update).toHaveBeenCalledWith({ where: { id: "p1" }, data: { stock: { increment: 2 } } })
+      expect(prisma.product.update).toHaveBeenCalledWith({ where: { id: "p2" }, data: { stock: { increment: 1 } } })
     })
 
     it("does nothing for an order that is no longer pending", async () => {
-      ;(prisma.order.findFirst as jest.Mock).mockResolvedValue(null)
+      ;(prisma.order.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
 
       const response = await POST(webhookRequest())
 
       expect(response.status).toBe(200)
       expect(prisma.product.update).not.toHaveBeenCalled()
-      expect(prisma.order.update).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("payment succeeding after the order expired", () => {
+    beforeEach(() => {
+      constructEvent.mockReturnValue({ type: "payment_intent.succeeded", data: { object: paymentIntent() } })
+      // First updateMany (pending -> paid) matches nothing; the expired claim does.
+      ;(prisma.order.updateMany as jest.Mock).mockImplementation(async ({ where }) =>
+        where.status === "expired" ? { count: 1 } : { count: 0 },
+      )
+      ;(prisma.orderItem.findMany as jest.Mock).mockResolvedValue([{ productId: "p1", quantity: 2 }])
+    })
+
+    it("re-reserves the stock and marks the order paid when it is still available", async () => {
+      ;(prisma.product.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+
+      await POST(webhookRequest())
+
+      expect(prisma.product.updateMany).toHaveBeenCalledWith({
+        where: { id: "p1", stock: { gte: 2 } },
+        data: { stock: { decrement: 2 } },
+      })
+      expect(prisma.order.updateMany).toHaveBeenCalledWith({
+        where: { id: ORDER_ID, status: "expired" },
+        data: { status: "paid" },
+      })
+    })
+
+    it("flags the order for refund when the stock has gone, instead of losing the payment", async () => {
+      ;(prisma.product.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+      const errors = jest.spyOn(console, "error").mockImplementation(() => {})
+
+      const response = await POST(webhookRequest())
+
+      expect(response.status).toBe(200)
+      expect(prisma.order.update).toHaveBeenCalledWith({ where: { id: ORDER_ID }, data: { status: "refund_required" } })
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining("refund"))
+      errors.mockRestore()
     })
   })
 

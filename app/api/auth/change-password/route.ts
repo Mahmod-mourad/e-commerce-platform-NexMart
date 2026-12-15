@@ -3,7 +3,9 @@ import bcrypt from "bcryptjs"
 
 import { getAuthUser } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
-import { ValidationError, readJsonBody } from "@/lib/validation"
+import { ValidationError } from "@/lib/validation"
+import { parseJson } from "@/lib/api/parse"
+import { changePasswordSchema } from "@/lib/schemas"
 
 const BCRYPT_ROUNDS = 12
 
@@ -21,23 +23,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
-    const body = (await readJsonBody(request)) as Record<string, unknown>
-
-    const currentPassword = body.currentPassword
-    const newPassword = body.newPassword
-
-    if (typeof currentPassword !== "string" || currentPassword === "") {
-      throw new ValidationError("currentPassword is required")
-    }
-    if (typeof newPassword !== "string" || newPassword.length < 8) {
-      throw new ValidationError("newPassword must be at least 8 characters")
-    }
-    if (newPassword.length > 128) {
-      throw new ValidationError("newPassword must be 128 characters or fewer")
-    }
-    if (newPassword === currentPassword) {
-      throw new ValidationError("newPassword must be different from the current one")
-    }
+    const { currentPassword, newPassword } = await parseJson(request, changePasswordSchema)
 
     const user = await prisma.user.findUnique({
       where: { id: authUser.userId },

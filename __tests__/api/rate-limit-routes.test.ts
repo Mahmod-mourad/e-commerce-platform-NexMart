@@ -2,7 +2,7 @@ import { NextRequest } from "next/server"
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    user: { findUnique: jest.fn(), create: jest.fn() },
+    user: { findUnique: jest.fn(), findFirst: jest.fn(), create: jest.fn() },
     passwordResetToken: { deleteMany: jest.fn(), create: jest.fn() },
     newsletterSubscriber: { upsert: jest.fn() },
   },
@@ -47,6 +47,7 @@ afterAll(() => {
 beforeEach(() => {
   jest.clearAllMocks()
   ;(prisma.user.findUnique as jest.Mock).mockResolvedValue(null)
+  ;(prisma.user.findFirst as jest.Mock).mockResolvedValue(null)
   ;(prisma.user.create as jest.Mock).mockResolvedValue({ id: "u", name: "N", email: "a@b.co", role: "user" })
 })
 
@@ -82,12 +83,12 @@ describe("rate limiting", () => {
   it("login: a blocked request never reaches the database", async () => {
     const ip = freshIp()
     for (let i = 0; i < 10; i++) await login(req("/api/auth/login", { email: `w${i}@x.co`, password: "pw" }, ip))
-    ;(prisma.user.findUnique as jest.Mock).mockClear()
+    ;(prisma.user.findFirst as jest.Mock).mockClear()
 
     const response = await login(req("/api/auth/login", { email: "last@x.co", password: "pw" }, ip))
 
     expect(response.status).toBe(429)
-    expect(prisma.user.findUnique).not.toHaveBeenCalled()
+    expect(prisma.user.findFirst).not.toHaveBeenCalled()
   })
 
   it("register: blocks the 6th attempt in the window", async () => {
@@ -128,7 +129,7 @@ describe("account enumeration", () => {
 
   it("login gives the same status and body for an unknown email and a wrong password", async () => {
     const unknown = await login(req("/api/auth/login", { email: "nobody@x.co", password: "pw" }, freshIp()))
-    ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ id: "u", email: "real@x.co", password: "hash", role: "user" })
+    ;(prisma.user.findFirst as jest.Mock).mockResolvedValue({ id: "u", email: "real@x.co", password: "hash", role: "user" })
     const wrong = await login(req("/api/auth/login", { email: "real@x.co", password: "pw" }, freshIp()))
 
     expect(unknown.status).toBe(wrong.status)
@@ -147,7 +148,7 @@ describe("account enumeration", () => {
 
   it("forgot-password answers identically whether or not the account exists", async () => {
     const missing = await forgot(req("/api/auth/forgot-password", { email: "nobody@x.co" }, freshIp()))
-    ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({ id: "u", email: "real@x.co", name: "R" })
+    ;(prisma.user.findFirst as jest.Mock).mockResolvedValue({ id: "u", email: "real@x.co", name: "R" })
     const present = await forgot(req("/api/auth/forgot-password", { email: "real@x.co" }, freshIp()))
 
     expect(missing.status).toBe(present.status)

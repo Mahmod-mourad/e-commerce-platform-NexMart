@@ -3,19 +3,18 @@ import { NextResponse, type NextRequest } from "next/server"
 import crypto from "crypto"
 import { prisma } from "@/lib/prisma"
 import { sendPasswordResetEmail } from "@/lib/email"
+import { ValidationError } from "@/lib/validation"
+import { parseJson } from "@/lib/api/parse"
+import { forgotPasswordSchema } from "@/lib/schemas"
 
 export async function POST(request: NextRequest) {
   const limit = await limiters.forgotPassword.check(clientIp(request))
   if (!limit.allowed) return rateLimitResponse(limit.retryAfterSeconds)
 
   try {
-    const { email } = await request.json()
+    const { email } = await parseJson(request, forgotPasswordSchema)
 
-    if (!email) {
-      return NextResponse.json({ error: "Email is required" }, { status: 400 })
-    }
-
-    const user = await prisma.user.findUnique({ where: { email } })
+    const user = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } })
 
     // Don't reveal if user exists (security best practice)
     if (!user) {
@@ -38,6 +37,10 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ message: "If the email exists, a reset link has been sent" })
   } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
     console.error("Forgot password error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }

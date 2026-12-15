@@ -2,15 +2,20 @@ import { NextResponse, type NextRequest } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { getAuthUser } from "@/lib/auth"
 import type { Prisma } from "@prisma/client"
+import { ValidationError } from "@/lib/validation"
+import { parseJson, parseWith } from "@/lib/api/parse"
+import { createProductSchema, listProductsQuerySchema } from "@/lib/schemas"
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
-    const category = searchParams.get("category")
-    const query = searchParams.get("query")
-    const featured = searchParams.get("featured")
-    const page = Number.parseInt(searchParams.get("page") || "1")
-    const limit = Math.min(Number.parseInt(searchParams.get("limit") || "10"), 100)
+    const { category, query, featured, page, limit } = parseWith(listProductsQuerySchema, {
+      page: searchParams.get("page"),
+      limit: searchParams.get("limit"),
+      category: searchParams.get("category"),
+      query: searchParams.get("query"),
+      featured: searchParams.get("featured"),
+    })
     const skip = (page - 1) * limit
 
     const where: Prisma.ProductWhereInput = {}
@@ -44,6 +49,10 @@ export async function GET(request: NextRequest) {
       },
     })
   } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
     console.error("GET products error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
@@ -59,12 +68,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
-    const { name, description, price, category, images, brand, model, stock, featured } = await request.json()
-    const product = await prisma.product.create({
-      data: { name, description, price, category, images, brand, model, stock, featured },
-    })
+    const data = await parseJson(request, createProductSchema)
+    const product = await prisma.product.create({ data })
     return NextResponse.json(product)
   } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
     console.error("POST products error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }

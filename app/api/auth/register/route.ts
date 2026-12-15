@@ -2,14 +2,13 @@ import { NextResponse, type NextRequest } from "next/server"
 import bcrypt from "bcryptjs"
 import { prisma } from "@/lib/prisma"
 import { signToken, setAuthCookie } from "@/lib/auth"
+import { ValidationError } from "@/lib/validation"
+import { parseJson } from "@/lib/api/parse"
+import { registerSchema } from "@/lib/schemas"
 
 export async function POST(request: NextRequest) {
   try {
-    const { name, email, password } = await request.json()
-
-    if (!name || !email || !password) {
-      return NextResponse.json({ error: "All fields are required" }, { status: 400 })
-    }
+    const { name, email, password } = await parseJson(request, registerSchema)
 
     const existing = await prisma.user.findUnique({ where: { email } })
     if (existing) {
@@ -32,6 +31,10 @@ export async function POST(request: NextRequest) {
       role: user.role,
     })
   } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
     console.error("Register error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }

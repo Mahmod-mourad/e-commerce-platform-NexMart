@@ -4,6 +4,7 @@ jest.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       create: jest.fn(),
     },
   },
@@ -91,7 +92,7 @@ describe("POST /api/auth/login", () => {
   })
 
   it("returns token with correct credentials", async () => {
-    ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({
+    ;(prisma.user.findFirst as jest.Mock).mockResolvedValue({
       id: "user-1",
       name: "Test User",
       email: "test@example.com",
@@ -114,7 +115,7 @@ describe("POST /api/auth/login", () => {
   })
 
   it("returns 401 with wrong password", async () => {
-    ;(prisma.user.findUnique as jest.Mock).mockResolvedValue({
+    ;(prisma.user.findFirst as jest.Mock).mockResolvedValue({
       id: "user-1",
       email: "test@example.com",
       password: "hashed-password",
@@ -132,7 +133,7 @@ describe("POST /api/auth/login", () => {
   })
 
   it("returns 401 with non-existent email", async () => {
-    ;(prisma.user.findUnique as jest.Mock).mockResolvedValue(null)
+    ;(prisma.user.findFirst as jest.Mock).mockResolvedValue(null)
 
     const request = new NextRequest("http://localhost:3000/api/auth/login", {
       method: "POST",

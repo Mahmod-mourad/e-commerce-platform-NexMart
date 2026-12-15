@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from "next/server"
 
 import { getAuthUser } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
-import { ValidationError, readJsonBody } from "@/lib/validation"
+import { ValidationError } from "@/lib/validation"
+import { parseJson, parseWith } from "@/lib/api/parse"
+import { reviewSchema, reviewsQuerySchema } from "@/lib/schemas"
 
 /**
  * Product reviews.
@@ -14,11 +16,9 @@ import { ValidationError, readJsonBody } from "@/lib/validation"
 
 export async function GET(request: NextRequest) {
   try {
-    const productId = new URL(request.url).searchParams.get("productId")
-
-    if (!productId) {
-      return NextResponse.json({ error: "productId is required" }, { status: 400 })
-    }
+    const { productId } = parseWith(reviewsQuerySchema, {
+      productId: new URL(request.url).searchParams.get("productId") ?? undefined,
+    })
 
     const reviews = await prisma.review.findMany({
       where: { productId },
@@ -31,6 +31,10 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(reviews)
   } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
     console.error("GET reviews error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
@@ -43,25 +47,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
-    const body = (await readJsonBody(request)) as Record<string, unknown>
-
-    const productId = body.productId
-    if (typeof productId !== "string" || productId.trim() === "") {
-      throw new ValidationError("productId is required")
-    }
-
-    const rating = body.rating
-    if (typeof rating !== "number" || !Number.isInteger(rating) || rating < 1 || rating > 5) {
-      throw new ValidationError("rating must be a whole number from 1 to 5")
-    }
-
-    const comment = body.comment
-    if (comment !== undefined && comment !== null && typeof comment !== "string") {
-      throw new ValidationError("comment must be text")
-    }
-    if (typeof comment === "string" && comment.length > 2000) {
-      throw new ValidationError("comment must be 2000 characters or fewer")
-    }
+    const { productId, rating, comment } = await parseJson(request, reviewSchema)
 
     // You can only review something you have actually bought and paid for.
     // Without this, anyone with an account could flood any product with ratings.
@@ -97,7 +83,7 @@ export async function POST(request: NextRequest) {
           productId,
           userId: authUser.userId,
           rating,
-          comment: typeof comment === "string" ? comment.trim() : null,
+          comment: comment || null,
         },
         include: { user: { select: { id: true, name: true, image: true } } },
       })

@@ -30,6 +30,7 @@ jobs:
       JWT_SECRET: ci-only-secret-not-used-anywhere-real
       STRIPE_SECRET_KEY: sk_test_ci_placeholder
       STRIPE_WEBHOOK_SECRET: whsec_ci_placeholder
+      REQUIRE_DB: "1"
 
     steps:
       - uses: actions/checkout@v5

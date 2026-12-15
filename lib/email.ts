@@ -91,7 +91,7 @@ export async function sendPasswordResetEmail(
       <p>Hello ${userName},</p>
       <p>You requested a password reset. Click the link below to reset your password:</p>
       <p><a href="${resetUrl}" style="display:inline-block;padding:12px 24px;background:#232f3e;color:#fff;text-decoration:none;border-radius:4px;">Reset Password</a></p>
-      <p>This link will expire in 6 hours.</p>
+      <p>This link can be used once and expires in 1 hour.</p>
       <p>If you didn't request this, you can safely ignore this email.</p>
     `,
   })

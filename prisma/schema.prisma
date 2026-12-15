@@ -101,3 +101,11 @@ model NewsletterSubscriber {
   email        String   @unique
   subscribedAt DateTime @default(now())
 }
+
+/// Shared rate-limit counters (see lib/rate-limit.ts). Rows are short-lived;
+/// expired ones are overwritten on the next hit for the same key.
+model RateLimitBucket {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+}

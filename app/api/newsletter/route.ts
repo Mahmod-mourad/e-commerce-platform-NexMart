@@ -1,3 +1,4 @@
+import { clientIp, limiters, rateLimitResponse } from "@/lib/rate-limit"
 import { NextResponse, type NextRequest } from "next/server"
 
 import { prisma } from "@/lib/prisma"
@@ -10,6 +11,9 @@ import { newsletterSchema } from "@/lib/schemas"
  * success message after a timeout and stored nothing.
  */
 export async function POST(request: NextRequest) {
+  const limit = await limiters.newsletter.check(clientIp(request))
+  if (!limit.allowed) return rateLimitResponse(limit.retryAfterSeconds)
+
   try {
     const { email: normalised } = await parseJson(request, newsletterSchema)
 

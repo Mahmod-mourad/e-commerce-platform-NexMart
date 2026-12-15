@@ -15,9 +15,19 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   web:
     build: .
     environment:
+      # Shared rate-limit counters. Unset it and the app falls back to PostgreSQL.
+      REDIS_URL: redis://redis:6379
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/nexmart
       # 32+ characters, not a placeholder; override with your own for anything real.
       JWT_SECRET: ${JWT_SECRET:-local-development-only-change-for-anything-real}
@@ -27,6 +37,8 @@ services:
       - "3000:3000"
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     # Migrations and seed run before the server, so a fresh volume comes up with a
     # working catalogue and no manual steps.

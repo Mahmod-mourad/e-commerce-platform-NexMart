@@ -9,7 +9,7 @@ import { registerSchema } from "@/lib/schemas"
 
 export async function POST(request: NextRequest) {
   const limit = await limiters.register.check(clientIp(request))
-  if (!limit.allowed) return rateLimitResponse(limit.retryAfterSeconds)
+  if (!limit.allowed) return rateLimitResponse(limit)
 
   try {
     const { name, email, password } = await parseJson(request, registerSchema)

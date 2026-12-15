@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
+import Redis, { type RedisOptions } from "ioredis"
 
 import { prisma } from "@/lib/prisma"
 
@@ -83,6 +84,48 @@ export class PrismaRateLimitStore implements RateLimitStore {
   }
 }
 
+/**
+ * Shared counters in Redis: the preferred store when REDIS_URL is set. One Lua
+ * script does INCR + PEXPIRE + PTTL atomically, so concurrent instances cannot
+ * lose a count or leave a key without an expiry.
+ */
+const REDIS_HIT_SCRIPT = `
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); ttl = tonumber(ARGV[1]) end
+return { count, ttl }
+`
+
+export class RedisRateLimitStore implements RateLimitStore {
+  private client: Redis
+
+  constructor(url: string, options: RedisOptions = {}) {
+    this.client = new Redis(url, {
+      // A limiter must answer quickly or give up: no endless retry queue behind a
+      // dead Redis, so auth routes fail (closed) promptly instead of hanging.
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: true,
+      connectTimeout: 2000,
+      commandTimeout: 1000,
+      retryStrategy: (attempt) => Math.min(attempt * 200, 2000),
+      ...options,
+    })
+    this.client.on("error", () => {
+      // Surfaced per call through hit(); an unhandled 'error' event would crash the process.
+    })
+  }
+
+  async hit(key: string, windowMs: number): Promise<RateLimitHit> {
+    const [count, ttl] = (await this.client.eval(REDIS_HIT_SCRIPT, 1, `rl:${key}`, windowMs)) as [number, number]
+    return { count: Number(count), resetInMs: Number(ttl) }
+  }
+
+  async close(): Promise<void> {
+    await this.client.quit().catch(() => this.client.disconnect())
+  }
+}
+
 /** Never limits. The default under NODE_ENV=test so route tests do not share one IP bucket. */
 export class NoopRateLimitStore implements RateLimitStore {
   async hit(_key: string, windowMs: number): Promise<RateLimitHit> {
@@ -93,31 +136,45 @@ export class NoopRateLimitStore implements RateLimitStore {
 let defaultStore: RateLimitStore | null = null
 
 /**
- * RATE_LIMIT_STORE = "database" | "memory" | "off". Defaults: database in
- * production, memory in development, off under tests.
+ * Store selection:
+ * - RATE_LIMIT_STORE = "redis" | "database" | "memory" | "off" wins when set.
+ * - Under NODE_ENV=test the default is "off", whatever REDIS_URL says, so route
+ *   tests never share counters or need a server.
+ * - Otherwise REDIS_URL set -> Redis.
+ * - Otherwise PostgreSQL in production (the documented fallback), memory in
+ *   development.
  */
 export function getDefaultStore(): RateLimitStore {
   if (!defaultStore) {
     const env = process.env.NODE_ENV
-    const choice = process.env.RATE_LIMIT_STORE ?? (env === "production" ? "database" : env === "test" ? "off" : "memory")
+    const redisUrl = process.env.REDIS_URL
+    const choice =
+      process.env.RATE_LIMIT_STORE ??
+      (env === "test" ? "off" : redisUrl ? "redis" : env === "production" ? "database" : "memory")
+    if (choice === "redis" && !redisUrl) throw new Error("RATE_LIMIT_STORE=redis needs REDIS_URL")
     defaultStore =
-      choice === "database"
-        ? new PrismaRateLimitStore()
-        : choice === "memory"
-          ? new MemoryRateLimitStore()
-          : new NoopRateLimitStore()
+      choice === "redis"
+        ? new RedisRateLimitStore(redisUrl!)
+        : choice === "database"
+          ? new PrismaRateLimitStore()
+          : choice === "memory"
+            ? new MemoryRateLimitStore()
+            : new NoopRateLimitStore()
   }
   return defaultStore
 }
 
 /** Test seam: forget the cached store so the next call re-reads the environment. */
 export function resetDefaultStore(): void {
+  if (defaultStore instanceof RedisRateLimitStore) void defaultStore.close()
   defaultStore = null
 }
 
 export interface RateLimitResult {
   allowed: boolean
   retryAfterSeconds: number
+  /** True when the store failed and the request was blocked because of it (fail closed). */
+  unavailable?: boolean
 }
 
 export interface RateLimiter {
@@ -129,8 +186,15 @@ export function createRateLimiter(options: {
   limit: number
   windowMs: number
   store?: RateLimitStore
+  /**
+   * What to do when the store errors. "closed" (default) blocks the request: for
+   * login, registration and password reset an outage must not switch the brute
+   * force protection off. "open" lets it through and is for low-risk routes.
+   */
+  failMode?: "closed" | "open"
 }): RateLimiter {
   const { scope, limit, windowMs } = options
+  const failMode = options.failMode ?? "closed"
 
   return {
     async check(identifier) {
@@ -140,10 +204,10 @@ export function createRateLimiter(options: {
         if (count <= limit) return { allowed: true, retryAfterSeconds: 0 }
         return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(resetInMs / 1000)) }
       } catch (error) {
-        // A broken limiter must not take login down with it. This fails open and
-        // is loud about it.
-        console.error(`rate limiter "${scope}" unavailable, allowing request:`, error)
-        return { allowed: true, retryAfterSeconds: 0 }
+        console.error(`rate limiter "${scope}" unavailable, failing ${failMode}:`, error)
+        return failMode === "open"
+          ? { allowed: true, retryAfterSeconds: 0 }
+          : { allowed: false, retryAfterSeconds: 0, unavailable: true }
       }
     },
   }
@@ -160,7 +224,14 @@ export function clientIp(request: NextRequest): string {
   return request.headers.get("x-real-ip")?.trim() || "unknown"
 }
 
-export function rateLimitResponse(retryAfterSeconds: number): NextResponse {
+export function rateLimitResponse(result: number | RateLimitResult): NextResponse {
+  if (typeof result === "object" && result.unavailable) {
+    return NextResponse.json(
+      { error: "Service temporarily unavailable. Please try again shortly." },
+      { status: 503, headers: { "Retry-After": "30" } },
+    )
+  }
+  const retryAfterSeconds = typeof result === "number" ? result : result.retryAfterSeconds
   return NextResponse.json(
     { error: "Too many requests. Please try again later." },
     { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } },
@@ -174,5 +245,6 @@ export const limiters = {
   loginByEmail: createRateLimiter({ scope: "login-email", limit: 5, windowMs: 15 * MINUTE }),
   register: createRateLimiter({ scope: "register", limit: 5, windowMs: 60 * MINUTE }),
   forgotPassword: createRateLimiter({ scope: "forgot-password", limit: 5, windowMs: 60 * MINUTE }),
-  newsletter: createRateLimiter({ scope: "newsletter", limit: 5, windowMs: 60 * MINUTE }),
+  // A newsletter signup is not worth locking visitors out over a store outage.
+  newsletter: createRateLimiter({ scope: "newsletter", limit: 5, windowMs: 60 * MINUTE, failMode: "open" }),
 }

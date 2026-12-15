@@ -9,7 +9,7 @@ import { forgotPasswordSchema } from "@/lib/schemas"
 
 export async function POST(request: NextRequest) {
   const limit = await limiters.forgotPassword.check(clientIp(request))
-  if (!limit.allowed) return rateLimitResponse(limit.retryAfterSeconds)
+  if (!limit.allowed) return rateLimitResponse(limit)
 
   try {
     const { email } = await parseJson(request, forgotPasswordSchema)

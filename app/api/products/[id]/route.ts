@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { getAuthUser } from "@/lib/auth"
+import { ValidationError } from "@/lib/validation"
+import { parseJson } from "@/lib/api/parse"
+import { updateProductSchema } from "@/lib/schemas"
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -38,13 +41,17 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
-    const { name, description, price, category, images, brand, model, stock, featured } = await request.json()
+    const data = await parseJson(request, updateProductSchema)
     const product = await prisma.product.update({
       where: { id: (await params).id },
-      data: { name, description, price, category, images, brand, model, stock, featured },
+      data,
     })
     return NextResponse.json(product)
   } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+
     console.error("PUT product error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }

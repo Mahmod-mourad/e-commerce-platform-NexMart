@@ -4,7 +4,9 @@ import { getStripe } from "@/lib/stripe"
 
 import { getAuthUser } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
-import { ValidationError, readJsonBody } from "@/lib/validation"
+import { ValidationError } from "@/lib/validation"
+import { parseJson } from "@/lib/api/parse"
+import { createIntentSchema } from "@/lib/contracts"
 
 
 /**
@@ -22,12 +24,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
-    const body = (await readJsonBody(request)) as Record<string, unknown>
-    const orderId = body.orderId
-
-    if (typeof orderId !== "string" || orderId.trim() === "") {
-      throw new ValidationError("orderId is required")
-    }
+    const { orderId } = await parseJson(request, createIntentSchema)
 
     // Scoped by userId as well as id: you can only pay for your own order.
     const order = await prisma.order.findFirst({

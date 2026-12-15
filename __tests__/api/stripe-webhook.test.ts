@@ -8,8 +8,9 @@ jest.mock("@/lib/stripe", () => ({
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    order: { updateMany: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+    order: { updateMany: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     product: { update: jest.fn() },
+    stripeEvent: { createMany: jest.fn() },
     $transaction: jest.fn(),
   },
 }))
@@ -30,8 +31,15 @@ function webhookRequest(body = "{}", signature: string | null = "t=1,v1=abc") {
   })
 }
 
+let eventCounter = 0
+
 function paymentIntent(overrides: Record<string, unknown> = {}) {
-  return { id: "pi_123", metadata: { orderId: ORDER_ID }, ...overrides }
+  return { id: "pi_123", amount: 200000, currency: "usd", metadata: { orderId: ORDER_ID }, ...overrides }
+}
+
+/** A Stripe event envelope; each call gets a fresh id unless one is given. */
+function stripeEvent(type: string, object: unknown, id = `evt_${++eventCounter}`) {
+  return { id, type, data: { object } }
 }
 
 describe("POST /api/webhooks/stripe", () => {
@@ -39,10 +47,14 @@ describe("POST /api/webhooks/stripe", () => {
     jest.clearAllMocks()
     process.env.STRIPE_WEBHOOK_SECRET = "whsec_test"
     ;(prisma.order.updateMany as jest.Mock).mockResolvedValue({ count: 1 })
+    // A $2,000.00 pending order, matching paymentIntent()'s amount in cents.
+    ;(prisma.order.findUnique as jest.Mock).mockResolvedValue({ id: ORDER_ID, status: "pending", total: "2000.00" })
+    ;(prisma.stripeEvent.createMany as jest.Mock).mockResolvedValue({ count: 1 })
     ;(prisma.$transaction as jest.Mock).mockImplementation(async (work) =>
       work({
         order: prisma.order,
         product: prisma.product,
+        stripeEvent: prisma.stripeEvent,
       }),
     )
   })
@@ -80,10 +92,7 @@ describe("POST /api/webhooks/stripe", () => {
 
   describe("payment_intent.succeeded", () => {
     beforeEach(() => {
-      constructEvent.mockReturnValue({
-        type: "payment_intent.succeeded",
-        data: { object: paymentIntent() },
-      })
+      constructEvent.mockImplementation(() => stripeEvent("payment_intent.succeeded", paymentIntent()))
     })
 
     it("marks the order paid", async () => {
@@ -106,34 +115,109 @@ describe("POST /api/webhooks/stripe", () => {
       expect(call.where.status).toBe("pending")
     })
 
-    it("acknowledges a duplicate delivery instead of erroring", async () => {
-      ;(prisma.order.updateMany as jest.Mock).mockResolvedValue({ count: 0 })
+    it("acknowledges a delivery for an order that was already settled instead of erroring", async () => {
+      ;(prisma.order.findUnique as jest.Mock).mockResolvedValue({ id: ORDER_ID, status: "paid", total: "2000.00" })
 
       const response = await POST(webhookRequest())
 
       // A non-2xx would make Stripe retry an event that is already handled.
       expect(response.status).toBe(200)
+      expect(prisma.order.updateMany).not.toHaveBeenCalled()
+    })
+
+    it("does not mark the order paid when the intent amount differs from the order total", async () => {
+      constructEvent.mockImplementation(() => stripeEvent("payment_intent.succeeded", paymentIntent({ amount: 100 })))
+      const errors = jest.spyOn(console, "error").mockImplementation(() => {})
+
+      const response = await POST(webhookRequest())
+
+      // Paying $1.00 for a $2,000.00 order must never settle it.
+      expect(response.status).toBe(200)
+      expect(prisma.order.updateMany).not.toHaveBeenCalled()
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining("amount mismatch"))
+      errors.mockRestore()
+    })
+
+    it("does not mark the order paid when the currency differs", async () => {
+      constructEvent.mockImplementation(() => stripeEvent("payment_intent.succeeded", paymentIntent({ currency: "eur" })))
+      const errors = jest.spyOn(console, "error").mockImplementation(() => {})
+
+      await POST(webhookRequest())
+
+      expect(prisma.order.updateMany).not.toHaveBeenCalled()
+      errors.mockRestore()
+    })
+
+    it("compares exactly, so a one cent difference is a mismatch", async () => {
+      constructEvent.mockImplementation(() => stripeEvent("payment_intent.succeeded", paymentIntent({ amount: 199999 })))
+      const errors = jest.spyOn(console, "error").mockImplementation(() => {})
+
+      await POST(webhookRequest())
+
+      expect(prisma.order.updateMany).not.toHaveBeenCalled()
+      errors.mockRestore()
     })
 
     it("ignores an intent with no order id rather than throwing", async () => {
-      constructEvent.mockReturnValue({
-        type: "payment_intent.succeeded",
-        data: { object: paymentIntent({ metadata: {} }) },
-      })
+      constructEvent.mockImplementation(() => stripeEvent("payment_intent.succeeded", paymentIntent({ metadata: {} })))
+      const errors = jest.spyOn(console, "error").mockImplementation(() => {})
 
       const response = await POST(webhookRequest())
 
       expect(response.status).toBe(200)
       expect(prisma.order.updateMany).not.toHaveBeenCalled()
+      errors.mockRestore()
+    })
+  })
+
+  describe("idempotency on the Stripe event id", () => {
+    it("records the event id with the state change, in one transaction", async () => {
+      constructEvent.mockReturnValue(stripeEvent("payment_intent.succeeded", paymentIntent(), "evt_abc"))
+
+      await POST(webhookRequest())
+
+      expect(prisma.stripeEvent.createMany).toHaveBeenCalledWith({
+        data: [{ id: "evt_abc", type: "payment_intent.succeeded" }],
+        skipDuplicates: true,
+      })
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+    })
+
+    it("a replayed event id changes nothing and still returns 200", async () => {
+      constructEvent.mockReturnValue(stripeEvent("payment_intent.succeeded", paymentIntent(), "evt_abc"))
+      ;(prisma.stripeEvent.createMany as jest.Mock).mockResolvedValue({ count: 0 })
+
+      const response = await POST(webhookRequest())
+
+      expect(response.status).toBe(200)
+      expect(prisma.order.findUnique).not.toHaveBeenCalled()
+      expect(prisma.order.updateMany).not.toHaveBeenCalled()
+    })
+
+    it("a replayed payment_failed event does not release the stock twice", async () => {
+      constructEvent.mockReturnValue(stripeEvent("payment_intent.payment_failed", paymentIntent(), "evt_fail"))
+      ;(prisma.stripeEvent.createMany as jest.Mock).mockResolvedValue({ count: 0 })
+
+      await POST(webhookRequest())
+
+      expect(prisma.product.update).not.toHaveBeenCalled()
+    })
+
+    it("returns 500 so Stripe retries when the handler throws", async () => {
+      constructEvent.mockReturnValue(stripeEvent("payment_intent.succeeded", paymentIntent()))
+      ;(prisma.order.updateMany as jest.Mock).mockRejectedValue(new Error("db down"))
+      const errors = jest.spyOn(console, "error").mockImplementation(() => {})
+
+      const response = await POST(webhookRequest())
+
+      expect(response.status).toBe(500)
+      errors.mockRestore()
     })
   })
 
   describe("payment_intent.payment_failed", () => {
     beforeEach(() => {
-      constructEvent.mockReturnValue({
-        type: "payment_intent.payment_failed",
-        data: { object: paymentIntent() },
-      })
+      constructEvent.mockImplementation(() => stripeEvent("payment_intent.payment_failed", paymentIntent()))
     })
 
     it("returns the reserved stock and marks the order failed", async () => {
@@ -176,10 +260,7 @@ describe("POST /api/webhooks/stripe", () => {
   })
 
   it("acknowledges event types it has no opinion about", async () => {
-    constructEvent.mockReturnValue({
-      type: "customer.created",
-      data: { object: {} },
-    })
+    constructEvent.mockReturnValue(stripeEvent("customer.created", {}))
 
     const response = await POST(webhookRequest())
 

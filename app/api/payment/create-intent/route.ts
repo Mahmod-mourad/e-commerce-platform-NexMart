@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 
 import { getStripe } from "@/lib/stripe"
+import { toCents } from "@/lib/money"
 
 import { getAuthUser } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest) {
 
     const paymentIntent = await getStripe().paymentIntents.create({
       // Stripe works in the smallest currency unit, so this is cents.
-      amount: Math.round(order.total * 100),
+      amount: toCents(order.total),
       currency: "usd",
       automatic_payment_methods: { enabled: true },
       // The webhook has nothing else to identify the order by.

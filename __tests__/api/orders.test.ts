@@ -94,7 +94,32 @@ describe("POST /api/orders", () => {
     )
 
     expect(response.status).toBe(201)
-    expect(createdOrder?.total).toBe(2000)
+    expect(String(createdOrder?.total)).toBe("2000")
+  })
+
+  it("totals prices that floats cannot add (0.1 + 0.2) to the exact cent amount", async () => {
+    catalogue = [
+      { id: "a", name: "Pen", price: 0.1, stock: 10 },
+      { id: "b", name: "Cap", price: 0.2, stock: 10 },
+      { id: "c", name: "Tape", price: 19.99, stock: 10 },
+    ]
+
+    const response = await POST(
+      request({
+        items: [
+          { id: "a", quantity: 1 },
+          { id: "b", quantity: 1 },
+          { id: "c", quantity: 3 },
+        ],
+        shippingDetails: SHIPPING,
+        paymentMethod: "credit_card",
+      }),
+    )
+
+    expect(response.status).toBe(201)
+    // 0.1 + 0.2 + 19.99 * 3 is 60.27 exactly; summing doubles gives 60.269999...
+    expect(0.1 + 0.2 + 19.99 * 3).not.toBe(60.27)
+    expect(String(createdOrder?.total)).toBe("60.27")
   })
 
   it("refuses to sell more than the stock on hand", async () => {

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { Prisma } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
+import { lineTotal, sumMoney } from "@/lib/money"
 import { sendOrderConfirmation } from "@/lib/email"
 import { getAuthUser } from "@/lib/auth"
 import {
@@ -94,12 +95,14 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      const total = lines.reduce((sum, line) => sum + line.price * line.quantity, 0)
+      // Decimal arithmetic: float sums drift (0.1 + 0.2) and the drift would reach
+      // both the stored total and the amount sent to Stripe.
+      const total = sumMoney(lines.map((line) => lineTotal(line.price, line.quantity)))
 
       return tx.order.create({
         data: {
           userId: authUser.userId,
-          total: Number(total.toFixed(2)),
+          total,
           status: "pending",
           paymentMethod,
           shippingDetails: shippingDetails as unknown as Prisma.InputJsonValue,

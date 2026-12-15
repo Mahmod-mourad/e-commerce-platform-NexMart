@@ -1,4 +1,8 @@
 import { PrismaClient } from "@prisma/client"
+import { installDecimalJson } from "@/lib/money"
+
+// Decimal columns must keep serialising as JSON numbers (see lib/money.ts).
+installDecimalJson()
 
 // PrismaClient is attached to the `global` object in development to prevent
 // exhausting your database connection limit.

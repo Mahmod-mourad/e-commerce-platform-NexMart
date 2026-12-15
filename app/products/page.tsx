@@ -4,6 +4,8 @@ import { ProductGrid } from "@/components/product-grid"
 import { ProductFilters } from "@/components/product-filters"
 import { Pagination } from "@/components/pagination"
 import { prisma } from "@/lib/prisma"
+import { toPlainProduct } from "@/lib/serializers"
+import type { Product } from "@/types"
 import type { Prisma } from "@prisma/client"
 
 const PAGE_SIZE = 12
@@ -25,7 +27,7 @@ async function getProducts(searchParams: {
   category?: string
   query?: string
   page?: string
-}): Promise<{ products: Awaited<ReturnType<typeof prisma.product.findMany>>; totalPages: number; page: number }> {
+}): Promise<{ products: Product[]; totalPages: number; page: number }> {
   const page = Math.max(Number.parseInt(searchParams.page || "1", 10) || 1, 1)
 
   const where: Prisma.ProductWhereInput = {}
@@ -47,7 +49,7 @@ async function getProducts(searchParams: {
     prisma.product.count({ where }),
   ])
 
-  return { products, totalPages: Math.max(Math.ceil(total / PAGE_SIZE), 1), page }
+  return { products: products.map(toPlainProduct), totalPages: Math.max(Math.ceil(total / PAGE_SIZE), 1), page }
 }
 
 export default async function ProductsPage({

@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client"
 import bcrypt from "bcryptjs"
+import { lineTotal, sumMoney, type MoneyInput } from "../lib/money"
 
 const prisma = new PrismaClient()
 
@@ -449,7 +450,7 @@ async function main() {
   await prisma.wishlist.deleteMany()
   await prisma.product.deleteMany()
 
-  const products = new Map<string, { id: string; price: number }>()
+  const products = new Map<string, { id: string; price: MoneyInput }>()
   for (const product of PRODUCTS) {
     const created = await prisma.product.create({ data: product })
     products.set(created.name, { id: created.id, price: created.price })
@@ -469,7 +470,7 @@ async function main() {
   )
 }
 
-type SeededProduct = { id: string; price: number }
+type SeededProduct = { id: string; price: MoneyInput }
 
 function daysAgo(days: number) {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000)
@@ -591,7 +592,7 @@ async function seedOrders(products: Map<string, SeededProduct>) {
       .filter((item): item is NonNullable<typeof item> => item !== null)
     if (items.length === 0) continue
 
-    const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
+    const total = sumMoney(items.map((item) => lineTotal(item.price, item.quantity)))
 
     await prisma.order.create({
       data: {

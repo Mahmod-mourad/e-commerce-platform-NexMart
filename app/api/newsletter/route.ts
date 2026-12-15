@@ -12,7 +12,7 @@ import { newsletterSchema } from "@/lib/schemas"
  */
 export async function POST(request: NextRequest) {
   const limit = await limiters.newsletter.check(clientIp(request))
-  if (!limit.allowed) return rateLimitResponse(limit.retryAfterSeconds)
+  if (!limit.allowed) return rateLimitResponse(limit)
 
   try {
     const { email: normalised } = await parseJson(request, newsletterSchema)

@@ -25,12 +25,24 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/nexmart_test
       JWT_SECRET: ci-only-secret-not-used-anywhere-real
       STRIPE_SECRET_KEY: sk_test_ci_placeholder
       STRIPE_WEBHOOK_SECRET: whsec_ci_placeholder
       REQUIRE_DB: "1"
+      REDIS_URL: redis://localhost:6379
+      REQUIRE_REDIS: "1"
 
     steps:
       - uses: actions/checkout@v5

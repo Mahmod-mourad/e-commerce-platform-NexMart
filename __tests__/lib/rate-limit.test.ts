@@ -64,10 +64,10 @@ describe("createRateLimiter", () => {
     expect((await register.check("ip")).allowed).toBe(true)
   })
 
-  it("fails open (and says so) when the store is down, rather than locking everyone out", async () => {
+  it("fails open when configured to (and says so)", async () => {
     const broken: RateLimitStore = { hit: jest.fn().mockRejectedValue(new Error("db down")) }
     const errors = jest.spyOn(console, "error").mockImplementation(() => {})
-    const limiter = createRateLimiter({ store: broken, scope: "x", limit: 1, windowMs: 1000 })
+    const limiter = createRateLimiter({ store: broken, scope: "x", limit: 1, windowMs: 1000, failMode: "open" })
 
     expect((await limiter.check("ip")).allowed).toBe(true)
     expect(errors).toHaveBeenCalled()

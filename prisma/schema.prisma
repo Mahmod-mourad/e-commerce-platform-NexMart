@@ -89,7 +89,8 @@ model Wishlist {
 
 model PasswordResetToken {
   id        String   @id @default(cuid())
-  token     String   @unique
+  /// SHA-256 of the emailed token; the raw token is never stored.
+  tokenHash String   @unique
   userId    String
   expiresAt DateTime
   createdAt DateTime @default(now())
@@ -100,4 +101,12 @@ model NewsletterSubscriber {
   id           String   @id @default(cuid())
   email        String   @unique
   subscribedAt DateTime @default(now())
+}
+
+/// Shared rate-limit counters (see lib/rate-limit.ts). Rows are short-lived;
+/// expired ones are overwritten on the next hit for the same key.
+model RateLimitBucket {
+  key     String   @id
+  count   Int
+  resetAt DateTime
 }

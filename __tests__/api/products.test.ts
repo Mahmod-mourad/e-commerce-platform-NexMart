@@ -99,7 +99,7 @@ describe("POST /api/products", () => {
 
     const request = new NextRequest("http://localhost:3000/api/products", {
       method: "POST",
-      body: JSON.stringify({ name: "New Product", price: 100 }),
+      body: JSON.stringify({ name: "New Product", description: "d", category: "c", price: 100 }),
     })
 
     const response = await POST(request)

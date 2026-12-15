@@ -10,4 +10,13 @@ const config: Config = {
   },
 }
 
-export default createJestConfig(config)
+// next/jest always prepends "/node_modules/" to transformIgnorePatterns, so the
+// override has to be applied to the resolved config. jose 6 ships ESM only and
+// must go through the transformer to be required from a test.
+export default async () => {
+  const resolved = await createJestConfig(config)()
+  return {
+    ...resolved,
+    transformIgnorePatterns: ["/node_modules/(?!(jose)/)", "^.+\\.module\\.(css|sass|scss)$"],
+  }
+}

@@ -3,7 +3,9 @@ import bcrypt from "bcryptjs"
 
 import { getAuthUser } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
-import { ValidationError, readJsonBody } from "@/lib/validation"
+import { ValidationError } from "@/lib/validation"
+import { parseJson } from "@/lib/api/parse"
+import { updateProfileSchema } from "@/lib/schemas"
 
 
 
@@ -43,7 +45,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
-    const body = (await readJsonBody(request)) as Record<string, unknown>
+    const body = await parseJson(request, updateProfileSchema)
 
     const user = await prisma.user.findUnique({
       where: { id: authUser.userId },
@@ -57,26 +59,15 @@ export async function PATCH(request: NextRequest) {
     const changes: { name?: string; email?: string } = {}
 
     if (body.name !== undefined) {
-      if (typeof body.name !== "string" || body.name.trim().length < 2) {
-        throw new ValidationError("name must be at least 2 characters")
-      }
-      changes.name = body.name.trim()
+      changes.name = body.name
     }
 
-    if (body.email !== undefined) {
-      if (typeof body.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) {
-        throw new ValidationError("email is not valid")
+    if (body.email !== undefined && body.email !== user.email) {
+      const taken = await prisma.user.findUnique({ where: { email: body.email }, select: { id: true } })
+      if (taken) {
+        return NextResponse.json({ error: "That email is already in use" }, { status: 409 })
       }
-
-      const email = body.email.trim().toLowerCase()
-
-      if (email !== user.email) {
-        const taken = await prisma.user.findUnique({ where: { email }, select: { id: true } })
-        if (taken) {
-          return NextResponse.json({ error: "That email is already in use" }, { status: 409 })
-        }
-        changes.email = email
-      }
+      changes.email = body.email
     }
 
     if (Object.keys(changes).length === 0) {
@@ -88,7 +79,7 @@ export async function PATCH(request: NextRequest) {
     const needsPassword = changes.email !== undefined
 
     if (needsPassword) {
-      if (typeof body.currentPassword !== "string" || body.currentPassword === "") {
+      if (!body.currentPassword) {
         throw new ValidationError("currentPassword is required to change your email")
       }
 

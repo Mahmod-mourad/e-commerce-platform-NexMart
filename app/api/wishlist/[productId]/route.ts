@@ -1,16 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getAuthUser } from "@/lib/auth"
+import { errorResponse, requireAuth } from "@/lib/api/http"
 
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ productId: string }> }
 ) {
   try {
-    const authUser = await getAuthUser(request)
-    if (!authUser) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
+    const authUser = await requireAuth(request)
 
     await prisma.wishlist.deleteMany({
       where: { userId: authUser.userId, productId: (await params).productId },
@@ -18,7 +15,6 @@ export async function DELETE(
 
     return NextResponse.json({ success: true })
   } catch (error) {
-    console.error("DELETE wishlist error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "DELETE wishlist error")
   }
 }

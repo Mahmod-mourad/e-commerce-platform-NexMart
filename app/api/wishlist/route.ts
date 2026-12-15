@@ -1,13 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getAuthUser } from "@/lib/auth"
+import { errorResponse, requireAuth } from "@/lib/api/http"
 
 export async function GET(request: NextRequest) {
   try {
-    const authUser = await getAuthUser(request)
-    if (!authUser) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
+    const authUser = await requireAuth(request)
 
     const wishlist = await prisma.wishlist.findMany({
       where: { userId: authUser.userId },
@@ -17,17 +14,13 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(wishlist)
   } catch (error) {
-    console.error("GET wishlist error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "GET wishlist error")
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const authUser = await getAuthUser(request)
-    if (!authUser) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
+    const authUser = await requireAuth(request)
 
     const { productId } = await request.json()
     if (!productId) {
@@ -45,7 +38,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(item)
   } catch (error) {
-    console.error("POST wishlist error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "POST wishlist error")
   }
 }

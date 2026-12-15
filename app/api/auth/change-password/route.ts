@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import bcrypt from "bcryptjs"
 
-import { getAuthUser } from "@/lib/auth"
+import { errorResponse, requireAuth } from "@/lib/api/http"
 import { prisma } from "@/lib/prisma"
 import { ValidationError, readJsonBody } from "@/lib/validation"
 
@@ -16,10 +16,7 @@ const BCRYPT_ROUNDS = 12
  */
 export async function POST(request: NextRequest) {
   try {
-    const authUser = await getAuthUser(request)
-    if (!authUser) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
+    const authUser = await requireAuth(request)
 
     const body = (await readJsonBody(request)) as Record<string, unknown>
 
@@ -62,11 +59,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true })
   } catch (error) {
-    if (error instanceof ValidationError) {
-      return NextResponse.json({ error: error.message }, { status: 400 })
-    }
-
-    console.error("Change password error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "Change password error")
   }
 }

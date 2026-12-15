@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import bcrypt from "bcryptjs"
 
-import { getAuthUser } from "@/lib/auth"
+import { errorResponse, requireAuth } from "@/lib/api/http"
 import { prisma } from "@/lib/prisma"
 import { ValidationError, readJsonBody } from "@/lib/validation"
 
@@ -9,10 +9,7 @@ import { ValidationError, readJsonBody } from "@/lib/validation"
 
 export async function GET(request: NextRequest) {
   try {
-    const authUser = await getAuthUser(request)
-    if (!authUser) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
+    const authUser = await requireAuth(request)
 
     const user = await prisma.user.findUnique({
       where: { id: authUser.userId },
@@ -25,8 +22,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(user)
   } catch (error) {
-    console.error("Me error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "Me error")
   }
 }
 
@@ -38,10 +34,7 @@ export async function GET(request: NextRequest) {
  */
 export async function PATCH(request: NextRequest) {
   try {
-    const authUser = await getAuthUser(request)
-    if (!authUser) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
+    const authUser = await requireAuth(request)
 
     const body = (await readJsonBody(request)) as Record<string, unknown>
 
@@ -108,11 +101,6 @@ export async function PATCH(request: NextRequest) {
 
     return NextResponse.json(updated)
   } catch (error) {
-    if (error instanceof ValidationError) {
-      return NextResponse.json({ error: error.message }, { status: 400 })
-    }
-
-    console.error("Update profile error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "Update profile error")
   }
 }

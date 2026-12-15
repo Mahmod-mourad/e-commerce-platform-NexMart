@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 
-import { getAuthUser } from "@/lib/auth"
+import { errorResponse, requireAuth } from "@/lib/api/http"
 import { prisma } from "@/lib/prisma"
 import { ValidationError, readJsonBody } from "@/lib/validation"
 
@@ -31,17 +31,13 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(reviews)
   } catch (error) {
-    console.error("GET reviews error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "GET reviews error")
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const authUser = await getAuthUser(request)
-    if (!authUser) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
+    const authUser = await requireAuth(request)
 
     const body = (await readJsonBody(request)) as Record<string, unknown>
 
@@ -117,11 +113,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(review, { status: 201 })
   } catch (error) {
-    if (error instanceof ValidationError) {
-      return NextResponse.json({ error: error.message }, { status: 400 })
-    }
-
-    console.error("POST reviews error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "POST reviews error")
   }
 }

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getAuthUser } from "@/lib/auth"
+import { errorResponse, requireAdmin } from "@/lib/api/http"
 import type { Prisma } from "@prisma/client"
 
 export async function GET(request: NextRequest) {
@@ -44,20 +44,13 @@ export async function GET(request: NextRequest) {
       },
     })
   } catch (error) {
-    console.error("GET products error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "GET products error")
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const authUser = await getAuthUser(request)
-    if (!authUser) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-    if (authUser.role !== "admin") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
+    await requireAdmin(request)
 
     const { name, description, price, category, images, brand, model, stock, featured } = await request.json()
     const product = await prisma.product.create({
@@ -65,7 +58,6 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json(product)
   } catch (error) {
-    console.error("POST products error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return errorResponse(error, "POST products error")
   }
 }

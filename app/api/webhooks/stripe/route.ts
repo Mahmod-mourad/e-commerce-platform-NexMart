@@ -3,7 +3,7 @@ import type Stripe from "stripe"
 
 import { getStripe } from "@/lib/stripe"
 
-import { prisma } from "@/lib/prisma"
+import { handleStripeEvent } from "@/lib/services/payments"
 
 /**
  * Stripe webhook.
@@ -47,21 +47,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    switch (event.type) {
-      case "payment_intent.succeeded":
-        await markOrderPaid(event.data.object)
-        break
-
-      case "payment_intent.payment_failed":
-        await markOrderFailed(event.data.object)
-        break
-
-      default:
-        // Everything else is acknowledged and ignored. Returning an error would
-        // make Stripe retry an event this app has no opinion about.
-        break
-    }
-
+    await handleStripeEvent(event)
     return NextResponse.json({ received: true })
   } catch (error) {
     // A non-2xx tells Stripe to retry, which is what we want if the database was
@@ -69,54 +55,4 @@ export async function POST(request: NextRequest) {
     console.error(`Failed to handle ${event.type}:`, error)
     return NextResponse.json({ error: "Handler failed" }, { status: 500 })
   }
-}
-
-async function markOrderPaid(intent: Stripe.PaymentIntent): Promise<void> {
-  const orderId = intent.metadata?.orderId
-
-  if (!orderId) {
-    console.error(`payment_intent ${intent.id} arrived with no orderId in metadata`)
-    return
-  }
-
-  // Stripe delivers at least once, and will redeliver on any non-2xx, so the same
-  // event can arrive several times. Scoping the update to orders that are still
-  // pending makes a repeat delivery a no-op instead of a second state change.
-  const updated = await prisma.order.updateMany({
-    where: { id: orderId, status: "pending" },
-    data: { status: "paid" },
-  })
-
-  if (updated.count === 0) {
-    console.log(`Order ${orderId} was already settled; ignoring duplicate ${intent.id}`)
-  }
-}
-
-async function markOrderFailed(intent: Stripe.PaymentIntent): Promise<void> {
-  const orderId = intent.metadata?.orderId
-
-  if (!orderId) return
-
-  // Releasing the reserved stock and marking the order failed have to happen
-  // together, or the stock stays held against an order nobody will pay for.
-  await prisma.$transaction(async (tx) => {
-    const order = await tx.order.findFirst({
-      where: { id: orderId, status: "pending" },
-      include: { items: true },
-    })
-
-    if (!order) return
-
-    for (const item of order.items) {
-      await tx.product.update({
-        where: { id: item.productId },
-        data: { stock: { increment: item.quantity } },
-      })
-    }
-
-    await tx.order.update({
-      where: { id: order.id },
-      data: { status: "payment_failed" },
-    })
-  })
 }

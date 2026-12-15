@@ -1,3 +1,4 @@
+import { clientIp, limiters, rateLimitResponse } from "@/lib/rate-limit"
 import { NextResponse, type NextRequest } from "next/server"
 
 import { prisma } from "@/lib/prisma"
@@ -10,6 +11,9 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  * success message after a timeout and stored nothing.
  */
 export async function POST(request: NextRequest) {
+  const limit = await limiters.newsletter.check(clientIp(request))
+  if (!limit.allowed) return rateLimitResponse(limit.retryAfterSeconds)
+
   try {
     const body = (await readJsonBody(request)) as Record<string, unknown>
     const email = body.email

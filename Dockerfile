@@ -1,5 +1,10 @@
+# syntax=docker/dockerfile:1
+
+# ---- build: full dependencies, Prisma client, production bundle ----
 FROM node:20-alpine AS build
 WORKDIR /app
+# Prisma's query engine needs OpenSSL on Alpine.
+RUN apk add --no-cache openssl
 
 COPY package*.json ./
 COPY prisma ./prisma
@@ -18,18 +23,32 @@ ENV NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=$NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
 ENV DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder"
 RUN npm run build
 
-FROM node:20-alpine
-WORKDIR /app
-ENV NODE_ENV=production
+# ---- migrate: one-off job that applies migrations (and optionally seeds) ----
+# Reuses the build stage because it needs the Prisma CLI and dev dependencies,
+# which the slim runtime image deliberately does not carry.
+FROM build AS migrate
+USER node
+CMD ["npx", "prisma", "migrate", "deploy"]
 
-COPY --from=build /app/package*.json ./
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/.next ./.next
-COPY --from=build /app/public ./public
-COPY --from=build /app/prisma ./prisma
-COPY --from=build /app/next.config.mjs ./
+# ---- runtime: standalone server only ----
+FROM node:20-alpine AS runtime
+WORKDIR /app
+RUN apk add --no-cache openssl
+ENV NODE_ENV=production \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    NEXT_TELEMETRY_DISABLED=1
+
+# The standalone output contains server.js and only the node_modules it traces.
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+COPY --from=build --chown=node:node /app/public ./public
 
 USER node
-
 EXPOSE 3000
-CMD ["npm", "start"]
+
+# Healthy once the app answers and can reach the database.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "server.js"]
